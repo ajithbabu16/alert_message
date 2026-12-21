@@ -77,9 +77,12 @@ def test_threshold_breached_and_slack_payload():
     payload = build_slack_payload([report], crash_threshold=1.09, anr_threshold=0.47)
     assert "blocks" in payload
     header_text = payload["blocks"][0]["text"]["text"]
-    assert "Jumbo Tile Blast" in payload["blocks"][3]["text"]["text"]
-    assert "`Android`" in payload["blocks"][3]["text"]["text"]
-    assert "🚨" in header_text
+    body_text = payload["blocks"][2]["text"]["text"]
+    assert "Game Stability Report" in header_text
+    assert "Jumbo Tile Blast" in body_text
+    assert "v142" in body_text
+    assert "1.20%" in body_text
+    assert "ALERT" in body_text
 
 
 def test_slack_payload_chunking_for_many_games():

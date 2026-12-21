@@ -1,4 +1,4 @@
-"""Slack Block Kit formatter and webhook sender for game stability alerts."""
+"""Slack Block Kit clean box-table formatter and webhook sender for game stability alerts."""
 
 from __future__ import annotations
 
@@ -15,26 +15,31 @@ def _fmt_pct(value: Optional[float]) -> str:
     return f"{value:.2f}%" if value is not None else "N/A"
 
 
-def _status_badge(
-    metrics: Optional[BuildStabilityMetrics],
+def _short_name(name: str, width: int = 18) -> str:
+    """Drop verbose subtitles after ':' and truncate cleanly for compact Slack tables."""
+    base = name.split(":", 1)[0].strip()
+    if len(base) <= width:
+        return base
+    return base[: width - 1] + "…"
+
+
+def _effective_rates(m: Optional[BuildStabilityMetrics]) -> tuple[Optional[float], Optional[float]]:
+    if m is None:
+        return None, None
+    crash = m.user_perceived_crash_rate_pct if m.user_perceived_crash_rate_pct is not None else m.crash_rate_pct
+    anr = m.user_perceived_anr_rate_pct if m.user_perceived_anr_rate_pct is not None else m.anr_rate_pct
+    return crash, anr
+
+
+def _is_breached(
+    crash_val: Optional[float],
+    anr_val: Optional[float],
     crash_threshold: float,
     anr_threshold: float,
-) -> str:
-    if metrics is None:
-        return ":white_circle:"
-    crash = (
-        metrics.user_perceived_crash_rate_pct
-        if metrics.user_perceived_crash_rate_pct is not None
-        else (metrics.crash_rate_pct or 0.0)
+) -> bool:
+    return (crash_val is not None and crash_val >= crash_threshold) or (
+        anr_val is not None and anr_val >= anr_threshold
     )
-    anr = (
-        metrics.user_perceived_anr_rate_pct
-        if metrics.user_perceived_anr_rate_pct is not None
-        else (metrics.anr_rate_pct or 0.0)
-    )
-    if crash >= crash_threshold or anr >= anr_threshold:
-        return ":rotating_light:"
-    return ":large_green_circle:"
 
 
 def any_threshold_breached(
@@ -45,62 +50,160 @@ def any_threshold_breached(
     """Return True if any game's overall or current build breaches thresholds."""
     for report in reports:
         for m in (report.play_current_build, report.play_overall):
-            if m is None:
-                continue
-            crash = (
-                m.user_perceived_crash_rate_pct
-                if m.user_perceived_crash_rate_pct is not None
-                else (m.crash_rate_pct or 0.0)
-            )
-            anr = (
-                m.user_perceived_anr_rate_pct
-                if m.user_perceived_anr_rate_pct is not None
-                else (m.anr_rate_pct or 0.0)
-            )
-            if crash >= crash_threshold or anr >= anr_threshold:
+            crash, anr = _effective_rates(m)
+            if _is_breached(crash, anr, crash_threshold, anr_threshold):
                 return True
     return False
 
 
-def _format_play_line(
-    title: str,
-    m: Optional[BuildStabilityMetrics],
+def _box_table(
+    headers: list[str],
+    rows: list[list[str]],
+    aligns: list[str],
+) -> str:
+    """Render a compact, crisp Unicode box-drawing table for Slack monospace blocks."""
+    widths = [
+        max(len(headers[i]), *(len(r[i]) for r in rows))
+        for i in range(len(headers))
+    ]
+
+    def _fmt_cell(text: str, width: int, align: str) -> str:
+        if align == "r":
+            return text.rjust(width)
+        if align == "c":
+            return text.center(width)
+        return text.ljust(width)
+
+    top = "┌" + "┬".join("─" * (w + 2) for w in widths) + "┐"
+    mid = "├" + "┼".join("─" * (w + 2) for w in widths) + "┤"
+    bot = "└" + "┴".join("─" * (w + 2) for w in widths) + "┘"
+
+    header_line = "│" + "│".join(
+        f" {_fmt_cell(headers[i], widths[i], aligns[i])} " for i in range(len(headers))
+    ) + "│"
+
+    body_lines = [
+        "│" + "│".join(
+            f" {_fmt_cell(row[i], widths[i], aligns[i])} " for i in range(len(headers))
+        ) + "│"
+        for row in rows
+    ]
+
+    return "```\n" + "\n".join([top, header_line, mid, *body_lines, bot]) + "\n```"
+
+
+def _build_play_table(
+    reports: list[GameStabilityReport],
     crash_threshold: float,
     anr_threshold: float,
-) -> str:
-    if m is None:
-        return f"• *{title}* — _No data_"
-    badge = _status_badge(m, crash_threshold, anr_threshold)
-    ver = f" (`v{m.version_code}`)" if m.version_code else ""
-    crash_val = m.user_perceived_crash_rate_pct if m.user_perceived_crash_rate_pct is not None else m.crash_rate_pct
-    anr_val = m.user_perceived_anr_rate_pct if m.user_perceived_anr_rate_pct is not None else m.anr_rate_pct
-    crash_free = (100.0 - crash_val) if crash_val is not None else None
-    anr_free = (100.0 - anr_val) if anr_val is not None else None
-    return (
-        f"• *{title}{ver}* — {badge} "
-        f"Crash-Free: *{_fmt_pct(crash_free)}* (`{_fmt_pct(crash_val)}`)  |  "
-        f"ANR-Free: *{_fmt_pct(anr_free)}* (`{_fmt_pct(anr_val)}`)  |  "
-        f"Users: {m.distinct_users:,}"
-    )
+) -> Optional[str]:
+    play_reports = [r for r in reports if r.play_current_build is not None or r.play_overall is not None]
+    if not play_reports:
+        return None
+
+    headers = ["Game", "Ver", "CurC%", "CurA%", "AllC%", "AllA%", "Users", "St"]
+    aligns = ["l", "l", "r", "r", "r", "r", "r", "c"]
+    rows: list[list[str]] = []
+
+    for r in play_reports:
+        cur_c, cur_a = _effective_rates(r.play_current_build)
+        all_c, all_a = _effective_rates(r.play_overall)
+        ver = f"v{r.play_current_build.version_code}" if (r.play_current_build and r.play_current_build.version_code) else "-"
+        breached = _is_breached(cur_c, cur_a, crash_threshold, anr_threshold) or _is_breached(
+            all_c, all_a, crash_threshold, anr_threshold
+        )
+        if cur_c is None and cur_a is None and all_c is None and all_a is None:
+            status = "N/A"
+        else:
+            status = "ALERT" if breached else "OK"
+        users = r.play_overall.distinct_users if r.play_overall else (
+            r.play_current_build.distinct_users if r.play_current_build else 0
+        )
+        rows.append(
+            [
+                _short_name(r.game_name, 18),
+                ver,
+                _fmt_pct(cur_c),
+                _fmt_pct(cur_a),
+                _fmt_pct(all_c),
+                _fmt_pct(all_a),
+                f"{users:,}",
+                status,
+            ]
+        )
+
+    return _box_table(headers, rows, aligns)
 
 
-def _format_firebase_line(
-    title: str,
-    m: Optional[BuildStabilityMetrics],
-    platform: str,
-) -> str:
-    if m is None:
-        return f"• *{title}* — _No data_"
-    ver = f" (`{m.version_name or ''}+{m.version_code}`)" if m.version_code else ""
-    fatal_u = m.fatal_users if m.fatal_users is not None else m.affected_users or 0
-    anr_u = m.anr_users if m.anr_users is not None else 0
-    cf_part = f"Crash-Free: *{m.crash_free_users_pct:.2f}%*  |  " if m.crash_free_users_pct is not None else ""
-    anr_part = f"  |  ANRs: *{m.anr_events:,}* ({anr_u:,} users)" if platform.lower() == "android" else ""
-    return (
-        f"• *{title}{ver}* — "
-        f"{cf_part}"
-        f"Fatal: *{m.fatal_crashes:,}* ({fatal_u:,} users){anr_part}"
+def _fmt_fb_cell(count: Optional[int], users: Optional[int]) -> str:
+    if count is None:
+        return "-"
+    u = users if users is not None else 0
+    return f"{count:,} ({u:,})"
+
+
+def _build_firebase_table(reports: list[GameStabilityReport]) -> Optional[str]:
+    fb_reports = [r for r in reports if r.firebase_current_build is not None or r.firebase_overall is not None]
+    if not fb_reports:
+        return None
+
+    has_cf = any(
+        (r.firebase_current_build and r.firebase_current_build.crash_free_users_pct is not None)
+        or (r.firebase_overall and r.firebase_overall.crash_free_users_pct is not None)
+        for r in fb_reports
     )
+
+    rows: list[list[str]] = []
+    if has_cf:
+        headers = ["Game", "OS", "Build", "CurCF", "CurFatal", "AllCF", "AllFatal"]
+        aligns = ["l", "c", "l", "r", "r", "r", "r"]
+    else:
+        headers = ["Game", "OS", "Build", "CurFatal", "CurANR", "AllFatal", "AllANR"]
+        aligns = ["l", "c", "l", "r", "r", "r", "r"]
+
+    for r in fb_reports:
+        cur = r.firebase_current_build
+        all_m = r.firebase_overall
+        ver = (
+            f"{cur.version_name or ''}+{cur.version_code}"
+            if (cur and cur.version_code)
+            else "-"
+        )
+        is_android = r.platform.lower() == "android"
+        os_label = "AND" if is_android else "iOS"
+        cur_fatal = _fmt_fb_cell(cur.fatal_crashes, cur.fatal_users if cur.fatal_users is not None else cur.affected_users) if cur else "-"
+        cur_anr = _fmt_fb_cell(cur.anr_events, cur.anr_users) if (cur and is_android) else "-"
+        all_fatal = _fmt_fb_cell(all_m.fatal_crashes, all_m.fatal_users if all_m.fatal_users is not None else all_m.affected_users) if all_m else "-"
+        all_anr = _fmt_fb_cell(all_m.anr_events, all_m.anr_users) if (all_m and is_android) else "-"
+
+        if has_cf:
+            cur_cf = _fmt_pct(cur.crash_free_users_pct) if cur else "N/A"
+            all_cf = _fmt_pct(all_m.crash_free_users_pct) if all_m else "N/A"
+            rows.append(
+                [
+                    _short_name(r.game_name, 16),
+                    os_label,
+                    _short_name(ver, 11),
+                    cur_cf,
+                    cur_fatal,
+                    all_cf,
+                    all_fatal,
+                ]
+            )
+        else:
+            rows.append(
+                [
+                    _short_name(r.game_name, 16),
+                    os_label,
+                    _short_name(ver, 11),
+                    cur_fatal,
+                    cur_anr,
+                    all_fatal,
+                    all_anr,
+                ]
+            )
+
+    return _box_table(headers, rows, aligns)
 
 
 def build_slack_payload(
@@ -109,19 +212,27 @@ def build_slack_payload(
     anr_threshold: float,
     part_label: str = "",
 ) -> dict[str, Any]:
-    """Build Slack Block Kit payload for a batch of games."""
-    breached = any_threshold_breached(reports, crash_threshold, anr_threshold)
-    header_icon = "🚨" if breached else "✅"
+    """Build Slack Block Kit payload with clean box-drawing tables and minimal emojis."""
     lookback = reports[0].lookback_days if reports else 7
     suffix = f" {part_label}" if part_label else ""
+
+    play_reports = [r for r in reports if r.play_current_build is not None or r.play_overall is not None]
+    alert_count = sum(
+        1
+        for r in play_reports
+        if any(
+            _is_breached(*_effective_rates(m), crash_threshold, anr_threshold)
+            for m in (r.play_current_build, r.play_overall)
+        )
+    )
 
     blocks: list[dict[str, Any]] = [
         {
             "type": "header",
             "text": {
                 "type": "plain_text",
-                "text": f"{header_icon} Game Stability Report — Last {lookback} Days{suffix}",
-                "emoji": True,
+                "text": f"Game Stability Report — Last {lookback} Days{suffix}",
+                "emoji": False,
             },
         },
         {
@@ -129,36 +240,63 @@ def build_slack_payload(
             "elements": [
                 {
                     "type": "mrkdwn",
-                    "text": f"User-Perceived Thresholds: Crash >= *{crash_threshold:.2f}%*  |  ANR >= *{anr_threshold:.2f}%*",
+                    "text": (
+                        f"*{len(reports)}* tracked  ·  *{alert_count}* alert(s)  ·  "
+                        f"Thresholds: Crash >= {crash_threshold:.2f}% | ANR >= {anr_threshold:.2f}%"
+                    ),
                 }
             ],
         },
-        {"type": "divider"},
     ]
 
-    for report in reports:
-        lines = [f"*🎮 {report.game_name}* (`{report.platform}` · `{report.package_name}`)"]
-
-        if report.play_current_build is not None or report.play_overall is not None:
-            lines.append("*Play Console*")
-            lines.append(_format_play_line("Current Build", report.play_current_build, crash_threshold, anr_threshold))
-            lines.append(_format_play_line(f"Overall ({lookback}d)", report.play_overall, crash_threshold, anr_threshold))
-
-        if report.firebase_current_build is not None or report.firebase_overall is not None:
-            lines.append("*Firebase Crashlytics*")
-            lines.append(_format_firebase_line("Current Build", report.firebase_current_build, report.platform))
-            lines.append(_format_firebase_line(f"Overall ({lookback}d)", report.firebase_overall, report.platform))
-
-        if report.errors:
-            lines.append("⚠️ *Notes:* " + "; ".join(report.errors))
-
+    play_table = _build_play_table(reports, crash_threshold, anr_threshold)
+    if play_table:
         blocks.append(
             {
                 "type": "section",
-                "text": {"type": "mrkdwn", "text": "\n".join(lines)},
+                "text": {"type": "mrkdwn", "text": f"*Google Play Console (User-Perceived)*\n{play_table}"},
             }
         )
-        blocks.append({"type": "divider"})
+        blocks.append(
+            {
+                "type": "context",
+                "elements": [
+                    {
+                        "type": "mrkdwn",
+                        "text": "`Cur` Current Build  ·  `All` Overall (7d)  ·  `C%` Crash  ·  `A%` ANR  ·  `ALERT` above threshold",
+                    }
+                ],
+            }
+        )
+
+    fb_table = _build_firebase_table(reports)
+    if fb_table:
+        blocks.append(
+            {
+                "type": "section",
+                "text": {"type": "mrkdwn", "text": f"*Firebase Crashlytics*\n{fb_table}"},
+            }
+        )
+        blocks.append(
+            {
+                "type": "context",
+                "elements": [
+                    {
+                        "type": "mrkdwn",
+                        "text": "Format: `events (users)`  ·  `iOS` does not report ANRs",
+                    }
+                ],
+            }
+        )
+
+    error_lines = [f"• *{r.game_name}* ({r.platform}): {'; '.join(r.errors)}" for r in reports if r.errors]
+    if error_lines:
+        blocks.append(
+            {
+                "type": "section",
+                "text": {"type": "mrkdwn", "text": "*Notes*\n" + "\n".join(error_lines)},
+            }
+        )
 
     return {"blocks": blocks}
 

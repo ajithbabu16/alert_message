@@ -85,7 +85,7 @@ class PlayConsoleClient:
             kwargs: dict[str, Any] = {"pageSize": 100}
             if page_token:
                 kwargs["pageToken"] = page_token
-            resp = self.service.apps().search(**kwargs).execute()
+            resp = self.service.apps().search(**kwargs).execute(num_retries=3)
             for app in resp.get("apps", []):
                 pkg = app.get("packageName") or app.get("name", "").removeprefix("apps/")
                 if pkg:
@@ -139,7 +139,7 @@ class PlayConsoleClient:
         else:
             raise ValueError(f"Unsupported resource_type: {resource_type}")
 
-        response = request.execute()
+        response = request.execute(num_retries=3)
         return response.get("rows", [])
 
     def fetch_game_metrics(
