@@ -148,6 +148,7 @@ def collect_auto_discovered_reports(
         try:
             bq_client = FirebaseCrashlyticsClient(credentials_path, default_fb_project)
             fb_apps = bq_client.list_all_apps(dataset=default_bq_dataset)
+            sessions_tables = bq_client.list_sessions_tables(sessions_dataset="firebase_sessions")
             for fb_app in fb_apps:
                 pkg = fb_app["package_name"]
                 platform = fb_app["platform"]
@@ -175,6 +176,7 @@ def collect_auto_discovered_reports(
                         dataset=default_bq_dataset,
                         lookback_days=lookback_days,
                         current_version_code=detected_ver,
+                        sessions_table_name=sessions_tables.get((pkg, platform)),
                     )
                     report.firebase_overall = fb_overall
                     report.firebase_current_build = fb_current

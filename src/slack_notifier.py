@@ -94,9 +94,11 @@ def _format_firebase_line(
     ver = f" (`{m.version_name or ''}+{m.version_code}`)" if m.version_code else ""
     fatal_u = m.fatal_users if m.fatal_users is not None else m.affected_users or 0
     anr_u = m.anr_users if m.anr_users is not None else 0
+    cf_part = f"Crash-Free: *{m.crash_free_users_pct:.2f}%*  |  " if m.crash_free_users_pct is not None else ""
     anr_part = f"  |  ANRs: *{m.anr_events:,}* ({anr_u:,} users)" if platform.lower() == "android" else ""
     return (
         f"• *{title}{ver}* — "
+        f"{cf_part}"
         f"Fatal: *{m.fatal_crashes:,}* ({fatal_u:,} users){anr_part}"
     )
 

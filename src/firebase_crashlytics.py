@@ -38,6 +38,55 @@ class FirebaseCrashlyticsClient:
         self.client = bigquery.Client(project=job_project, credentials=creds)
         self.project_id = project_id
 
+    def list_sessions_tables(self, sessions_dataset: str = "firebase_sessions") -> dict[tuple[str, str], str]:
+        """Return available Firebase Sessions tables keyed by `(package_name, platform)`."""
+        by_key: dict[tuple[str, str], str] = {}
+        try:
+            for table in self.client.list_tables(f"{self.project_id}.{sessions_dataset}"):
+                parsed = parse_crashlytics_table_name(table.table_id)
+                if not parsed:
+                    continue
+                key = parsed
+                is_realtime = table.table_id.endswith("_REALTIME")
+                if key not in by_key or is_realtime:
+                    by_key[key] = table.table_id
+        except Exception:
+            # Sessions dataset may not be enabled or shared yet; degrade gracefully.
+            return {}
+        return by_key
+
+    def _query_session_users(
+        self,
+        sessions_table_name: str,
+        sessions_dataset: str,
+        lookback_days: int,
+        build_version: Optional[str] = None,
+    ) -> Optional[int]:
+        """Query total distinct users from Firebase Sessions BigQuery export."""
+        table_ref = f"`{self.project_id}.{sessions_dataset}.{sessions_table_name}`"
+        build_filter = ""
+        params = [bigquery.ScalarQueryParameter("lookback_days", "INT64", lookback_days)]
+        if build_version is not None:
+            build_filter = "AND application.build_version = @version_code"
+            params.append(bigquery.ScalarQueryParameter("version_code", "STRING", str(build_version)))
+
+        query = f"""
+        SELECT COUNT(DISTINCT installation_uuid) AS total_users
+        FROM {table_ref}
+        WHERE event_timestamp >= TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL @lookback_days DAY)
+        {build_filter}
+        """
+        try:
+            rows = list(
+                self.client.query(
+                    query,
+                    job_config=bigquery.QueryJobConfig(query_parameters=params),
+                ).result()
+            )
+            return int(rows[0].total_users) if rows else 0
+        except Exception:
+            return None
+
     def list_all_apps(self, dataset: str = "firebase_crashlytics") -> list[dict[str, str]]:
         """Discover all Android & iOS Crashlytics tables, preferring `_REALTIME` tables."""
         by_key: dict[tuple[str, str], dict[str, str]] = {}
@@ -62,6 +111,8 @@ class FirebaseCrashlyticsClient:
         dataset: str = "firebase_crashlytics",
         lookback_days: int = 7,
         current_version_code: Optional[str] = None,
+        sessions_table_name: Optional[str] = None,
+        sessions_dataset: str = "firebase_sessions",
     ) -> tuple[BuildStabilityMetrics, Optional[BuildStabilityMetrics]]:
         """Return (overall_metrics, current_build_metrics) for a Crashlytics BigQuery table."""
         table_ref = f"`{self.project_id}.{dataset}.{table_name}`"
@@ -84,13 +135,21 @@ class FirebaseCrashlyticsClient:
         overall_rows = list(self.client.query(overall_query, job_config=job_config).result())
         overall_row = overall_rows[0] if overall_rows else None
 
+        overall_fatal_users = int(overall_row.fatal_users) if overall_row else 0
+        overall_cf_pct: Optional[float] = None
+        if sessions_table_name:
+            total_u = self._query_session_users(sessions_table_name, sessions_dataset, lookback_days)
+            if total_u and total_u > 0:
+                overall_cf_pct = round(max(0.0, (1.0 - (overall_fatal_users / total_u)) * 100.0), 2)
+
         overall = BuildStabilityMetrics(
             label="Overall",
             fatal_crashes=int(overall_row.fatal_crashes) if overall_row else 0,
             anr_events=int(overall_row.anr_events) if overall_row else 0,
             affected_users=int(overall_row.affected_users) if overall_row else 0,
-            fatal_users=int(overall_row.fatal_users) if overall_row else 0,
+            fatal_users=overall_fatal_users,
             anr_users=int(overall_row.anr_users) if overall_row else 0,
+            crash_free_users_pct=overall_cf_pct,
         )
 
         build_filter = ""
@@ -126,6 +185,18 @@ class FirebaseCrashlyticsClient:
             return overall, None
 
         b = build_rows[0]
+        build_fatal_users = int(b.fatal_users)
+        build_cf_pct: Optional[float] = None
+        if sessions_table_name:
+            total_build_u = self._query_session_users(
+                sessions_table_name,
+                sessions_dataset,
+                lookback_days,
+                build_version=b.build_version,
+            )
+            if total_build_u and total_build_u > 0:
+                build_cf_pct = round(max(0.0, (1.0 - (build_fatal_users / total_build_u)) * 100.0), 2)
+
         current_build = BuildStabilityMetrics(
             label="Current Build",
             version_code=b.build_version,
@@ -133,8 +204,9 @@ class FirebaseCrashlyticsClient:
             fatal_crashes=int(b.fatal_crashes),
             anr_events=int(b.anr_events),
             affected_users=int(b.affected_users),
-            fatal_users=int(b.fatal_users),
+            fatal_users=build_fatal_users,
             anr_users=int(b.anr_users),
+            crash_free_users_pct=build_cf_pct,
         )
         return overall, current_build
 
