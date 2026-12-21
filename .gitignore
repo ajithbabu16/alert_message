@@ -1,0 +1,20 @@
+# Python dependencies
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Secrets & local config
+.env
+*.json
+!games.example.json
+!games.json
+service-account*.json
+credentials*.json
+
+# OS / IDE
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

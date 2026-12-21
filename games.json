@@ -1,0 +1,16 @@
+{
+  "auto_discover": true,
+  "skip_zero_user_apps": true,
+  "firebase_bigquery_dataset": "firebase_crashlytics",
+  "thresholds": {
+    "crash_rate_pct": 1.09,
+    "anr_rate_pct": 0.47
+  },
+  "games": [
+    {
+      "package_name": "com.quriousbit.codewords",
+      "platform": "Android",
+      "enabled": false
+    }
+  ]
+}
