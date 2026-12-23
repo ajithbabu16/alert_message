@@ -228,47 +228,101 @@ def collect_new_conversations(
                     }
                 )
 
-    new_items.sort(key=lambda x: x["event_dt"])
-    return new_items
+    # Keep only the most recent event per conversation/contact in this window.
+    latest_by_chat: dict[str, dict[str, Any]] = {}
+    for item in new_items:
+        chat_id = f"conv_{item['conv_id']}" if item["conv_id"] else f"contact_{item['contact_id']}"
+        prev = latest_by_chat.get(chat_id)
+        if prev is None or item["event_dt"] >= prev["event_dt"]:
+            latest_by_chat[chat_id] = item
+
+    deduped = list(latest_by_chat.values())
+    deduped.sort(key=lambda x: x["event_dt"])
+    return deduped
+
+
+def _clean_os_version(raw: str) -> str:
+    """Shorten verbose OS strings like 'version 27.2.1 (build 24b156)' to '27.2.1'."""
+    text = (raw or "").strip()
+    if text.lower().startswith("version "):
+        text = text[8:].strip()
+    if " (" in text:
+        text = text.split(" (", 1)[0].strip()
+    return text or "N/A"
+
+
+def _short_player(name: str) -> str:
+    """Shorten long UUID-style player names for cleaner Slack cards."""
+    text = (name or "Unknown Player").strip()
+    if len(text) > 26:
+        return text[:23] + "..."
+    return text
 
 
 def build_freshchat_slack_payload(item: dict[str, Any]) -> dict[str, Any]:
-    """Build a clean Slack Block Kit alert card for a single Freshchat conversation."""
+    """Build a polished, color-coded Slack card for a Freshchat conversation."""
     ts_ist = item["event_dt"].astimezone(IST).strftime("%a, %d %b %Y · %I:%M %p IST")
-    status_map = {
-        "CONVERSATION_RESOLVED": "Resolved",
-        "CONVERSATION_UPDATED": "Follow-up",
+    status_meta = {
+        "CONVERSATION_CREATED": ("New Chat", "#2563EB"),     # Royal blue
+        "CONVERSATION_UPDATED": ("Follow-up", "#F59E0B"),    # Amber
+        "CONVERSATION_RESOLVED": ("Resolved", "#16A34A"),    # Green
     }
-    status_label = status_map.get(item["action_type"], "New Chat")
+    status_label, color = status_meta.get(item["action_type"], ("New Chat", "#2563EB"))
+
+    player = _short_player(item["player_name"])
+    geo = (item["geo"] or "N/A").upper()
+    os_ver = _clean_os_version(item["os_version"])
+    device_os = f"{item['device']} ({os_ver})" if os_ver != "N/A" else item["device"]
+    level_coins = f"Lv {item['level']}" if item["coins"] == "N/A" else f"Lv {item['level']}  ·  {item['coins']} coins"
+
+    blocks: list[dict[str, Any]] = [
+        {
+            "type": "header",
+            "text": {
+                "type": "plain_text",
+                "text": f"Freshchat {status_label} — {item['game']}",
+                "emoji": False,
+            },
+        },
+        {
+            "type": "context",
+            "elements": [
+                {
+                    "type": "mrkdwn",
+                    "text": f"*{ts_ist}*  ·  Region: *{geo}*",
+                }
+            ],
+        },
+        {
+            "type": "section",
+            "fields": [
+                {"type": "mrkdwn", "text": f"*Player*\n{player}"},
+                {"type": "mrkdwn", "text": f"*Email*\n{item['email']}"},
+                {"type": "mrkdwn", "text": f"*Device / OS*\n{device_os}"},
+                {"type": "mrkdwn", "text": f"*Progress*\n{level_coins}"},
+            ],
+        },
+        {
+            "type": "section",
+            "text": {
+                "type": "mrkdwn",
+                "text": f"*Topic:* `{item['subject']}`",
+            },
+            "accessory": {
+                "type": "button",
+                "text": {"type": "plain_text", "text": "Open in Freshchat", "emoji": False},
+                "url": item["url"],
+                "style": "primary",
+            },
+        },
+    ]
 
     return {
-        "blocks": [
+        "attachments": [
             {
-                "type": "header",
-                "text": {
-                    "type": "plain_text",
-                    "text": f"Freshchat {status_label} — {item['game']}",
-                    "emoji": False,
-                },
-            },
-            {
-                "type": "section",
-                "fields": [
-                    {"type": "mrkdwn", "text": f"*Player:*\n{item['player_name']}"},
-                    {"type": "mrkdwn", "text": f"*Email:*\n{item['email']}"},
-                    {"type": "mrkdwn", "text": f"*Device / OS:*\n{item['device']} ({item['os_version']})"},
-                    {"type": "mrkdwn", "text": f"*Level / Coins:*\n{item['level']} / {item['coins']}"},
-                    {"type": "mrkdwn", "text": f"*Country:*\n{item['geo']}"},
-                    {"type": "mrkdwn", "text": f"*Time (IST):*\n{ts_ist}"},
-                ],
-            },
-            {
-                "type": "section",
-                "text": {
-                    "type": "mrkdwn",
-                    "text": f"*Topic:* {item['subject']}\n<{item['url']}|Open in Freshchat>",
-                },
-            },
+                "color": color,
+                "blocks": blocks,
+            }
         ]
     }
 

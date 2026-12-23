@@ -102,12 +102,16 @@ def test_collect_new_conversations_respects_cutoff_and_dedup():
     assert any(k.startswith("conv_200_upd_") for k in by_key)
 
     payload = build_freshchat_slack_payload(by_key["conv_300"])
-    assert "Freshchat New Chat — Zen Crostics" in payload["blocks"][0]["text"]["text"]
-    assert "Missing coins" in payload["blocks"][2]["text"]["text"]
+    att = payload["attachments"][0]
+    assert att["color"] == "#2563EB"
+    assert "Freshchat New Chat — Zen Crostics" in att["blocks"][0]["text"]["text"]
+    assert "Missing coins" in att["blocks"][3]["text"]["text"]
+    assert att["blocks"][3]["accessory"]["text"]["text"] == "Open in Freshchat"
 
     followup = next(v for k, v in by_key.items() if k.startswith("conv_200_upd_"))
     followup_payload = build_freshchat_slack_payload(followup)
-    assert "Freshchat Follow-up — CodeWords (Cryptogram)" in followup_payload["blocks"][0]["text"]["text"]
+    assert followup_payload["attachments"][0]["color"] == "#F59E0B"
+    assert "Freshchat Follow-up — CodeWords (Cryptogram)" in followup_payload["attachments"][0]["blocks"][0]["text"]["text"]
 
 
 def test_state_round_trip(tmp_path: Path):
