@@ -60,10 +60,14 @@ def _box_table(
     headers: list[str],
     rows: list[list[str]],
     aligns: list[str],
+    sub_headers: Optional[list[str]] = None,
 ) -> str:
     """Render a compact, crisp Unicode box-drawing table for Slack monospace blocks."""
+    width_sources = [headers, *rows]
+    if sub_headers:
+        width_sources.append(sub_headers)
     widths = [
-        max(len(headers[i]), *(len(r[i]) for r in rows))
+        max(len(src[i]) for src in width_sources)
         for i in range(len(headers))
     ]
 
@@ -81,6 +85,13 @@ def _box_table(
     header_line = "│" + "│".join(
         f" {_fmt_cell(headers[i], widths[i], aligns[i])} " for i in range(len(headers))
     ) + "│"
+    header_lines = [header_line]
+    if sub_headers:
+        header_lines.append(
+            "│" + "│".join(
+                f" {_fmt_cell(sub_headers[i], widths[i], aligns[i])} " for i in range(len(headers))
+            ) + "│"
+        )
 
     body_lines = [
         "│" + "│".join(
@@ -89,7 +100,14 @@ def _box_table(
         for row in rows
     ]
 
-    return "```\n" + "\n".join([top, header_line, mid, *body_lines, bot]) + "\n```"
+    lines = [top, *header_lines, mid]
+    for idx, body_line in enumerate(body_lines):
+        lines.append(body_line)
+        if idx < len(body_lines) - 1:
+            lines.append(mid)
+    lines.append(bot)
+
+    return "```\n" + "\n".join(lines) + "\n```"
 
 
 def _build_play_table(
@@ -101,7 +119,7 @@ def _build_play_table(
     if not play_reports:
         return None
 
-    headers = ["Game", "Ver", "CurC%", "CurA%", "AllC%", "AllA%", "Users", "St"]
+    headers = ["Game", "Ver", "CurC%", "CurA%", "AllC%", "AllA%", "Active(7d)", "St"]
     aligns = ["l", "l", "r", "r", "r", "r", "r", "c"]
     rows: list[list[str]] = []
 
@@ -156,9 +174,11 @@ def _build_firebase_table(reports: list[GameStabilityReport]) -> Optional[str]:
     rows: list[list[str]] = []
     if has_cf:
         headers = ["Game", "OS", "Build", "CurCF", "CurFatal", "AllCF", "AllFatal"]
+        sub_headers = ["", "", "", "", "Issue (User)", "", "Issue (User)"]
         aligns = ["l", "c", "l", "r", "r", "r", "r"]
     else:
         headers = ["Game", "OS", "Build", "CurFatal", "CurANR", "AllFatal", "AllANR"]
+        sub_headers = ["", "", "", "Issue (User)", "Issue (User)", "Issue (User)", "Issue (User)"]
         aligns = ["l", "c", "l", "r", "r", "r", "r"]
 
     for r in fb_reports:
@@ -203,7 +223,7 @@ def _build_firebase_table(reports: list[GameStabilityReport]) -> Optional[str]:
                 ]
             )
 
-    return _box_table(headers, rows, aligns)
+    return _box_table(headers, rows, aligns, sub_headers=sub_headers)
 
 
 def build_slack_payload(
@@ -283,7 +303,7 @@ def build_slack_payload(
                 "elements": [
                     {
                         "type": "mrkdwn",
-                        "text": "Format: `events (users)`  ·  `iOS` does not report ANRs",
+                        "text": "`Cur` Current Build  ·  `All` Overall (7d)  ·  `iOS` does not report ANRs",
                     }
                 ],
             }

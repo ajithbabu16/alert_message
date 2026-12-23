@@ -11,6 +11,26 @@
       "package_name": "com.quriousbit.codewords",
       "platform": "Android",
       "enabled": false
+    },
+    {
+      "package_name": "com.quriousbit.screwpop",
+      "platform": "Android",
+      "enabled": false
+    },
+    {
+      "package_name": "com.quriousbit.screwpop",
+      "platform": "iOS",
+      "enabled": false
+    },
+    {
+      "package_name": "com.quriousbit.jumbotileblast",
+      "platform": "Android",
+      "enabled": false
+    },
+    {
+      "package_name": "com.quriousbit.jumbotileblast",
+      "platform": "iOS",
+      "enabled": false
     }
   ]
 }
