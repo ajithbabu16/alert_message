@@ -5,9 +5,11 @@ on:
     # Runs daily in IST (UTC + 5:30):
     #   6:00 AM IST  -> 00:30 UTC
     #  12:00 PM IST  -> 06:30 UTC
+    #   3:00 PM IST  -> 09:30 UTC
     #   6:00 PM IST  -> 12:30 UTC
     - cron: "30 0 * * *"
     - cron: "30 6 * * *"
+    - cron: "30 9 * * *"
     - cron: "30 12 * * *"
   workflow_dispatch:
 
@@ -40,3 +42,11 @@ jobs:
           LOOKBACK_DAYS: "7"
           ALERT_ONLY_ON_THRESHOLD: "false"
         run: python main.py
+
+      - name: Notify Slack on failure
+        if: failure()
+        env:
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          python -c "import os, requests; u=os.getenv('SLACK_WEBHOOK_URL'); u and requests.post(u, json={'text': f'⚠️ *Game Stability Alert workflow failed*\n<{os.getenv(\"RUN_URL\")}|View run logs>'}, timeout=15)"

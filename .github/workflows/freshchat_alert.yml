@@ -44,3 +44,11 @@ jobs:
         with:
           path: state/freshchat_state.json
           key: freshchat-state-${{ github.run_id }}
+
+      - name: Notify Slack on failure
+        if: failure()
+        env:
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          python -c "import os, requests; u=os.getenv('SLACK_WEBHOOK_URL'); u and requests.post(u, json={'text': f'⚠️ *Freshchat Alert workflow failed*\n<{os.getenv(\"RUN_URL\")}|View run logs>'}, timeout=15)"
