@@ -7,6 +7,7 @@ __pycache__/
 
 # Secrets & local config
 .env
+state/
 *.json
 !games.example.json
 !games.json

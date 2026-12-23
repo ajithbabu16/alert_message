@@ -1,0 +1,46 @@
+name: Freshchat Hourly Slack Alert
+
+on:
+  schedule:
+    # Runs every 5 minutes (checks only timestamps after last saved run)
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+
+jobs:
+  freshchat-sync:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Restore last checked Freshchat state
+        uses: actions/cache/restore@v4
+        with:
+          path: state/freshchat_state.json
+          key: freshchat-state-${{ github.run_id }}
+          restore-keys: |
+            freshchat-state-
+
+      - name: Run Freshchat watcher
+        env:
+          FRESHCHAT_DOMAIN: ${{ secrets.FRESHCHAT_DOMAIN }}
+          FRESHCHAT_API_KEY: ${{ secrets.FRESHCHAT_API_KEY }}
+          FRESHCHAT_ACCOUNT_ID: ${{ secrets.FRESHCHAT_ACCOUNT_ID }}
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+          FRESHCHAT_LOOKBACK_MINUTES: "5"
+        run: python freshchat_alert.py
+
+      - name: Save updated Freshchat state
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: state/freshchat_state.json
+          key: freshchat-state-${{ github.run_id }}
