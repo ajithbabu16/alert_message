@@ -2,8 +2,9 @@ name: Game Stability Slack Alert
 
 on:
   schedule:
-    # Runs daily at 09:00 UTC (14:30 IST)
-    - cron: "0 9 * * *"
+    # Runs daily at 6:00 AM IST (00:30 UTC) and 6:00 PM IST (12:30 UTC)
+    - cron: "30 0 * * *"
+    - cron: "30 12 * * *"
   workflow_dispatch:
 
 jobs:

@@ -4,7 +4,7 @@ echo =========================================
 echo   QuriousBit Slack Alert Runner
 echo =========================================
 echo   1. Crashes and ANRs (Play Console + Firebase)
-echo   2. Freshchat (New chats every 5 min)
+echo   2. Freshchat (New chats every 59 min)
 echo =========================================
 set /p choice="Select option (1 or 2): "
 

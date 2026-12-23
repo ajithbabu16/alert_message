@@ -333,7 +333,7 @@ def sync_freshchat_to_slack(
     account_id: str,
     webhook_url: str,
     state_file: Path = DEFAULT_STATE_FILE,
-    lookback_minutes: int = 5,
+    lookback_minutes: int = 59,
     dry_run: bool = False,
     now_utc: Optional[datetime] = None,
 ) -> dict[str, int]:

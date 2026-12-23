@@ -19,8 +19,8 @@ def main() -> int:
     parser.add_argument(
         "--lookback-minutes",
         type=int,
-        default=int(os.getenv("FRESHCHAT_LOOKBACK_MINUTES", "5")),
-        help="Initial lookback window in minutes when no state file exists yet (default: 5).",
+        default=int(os.getenv("FRESHCHAT_LOOKBACK_MINUTES", "59")),
+        help="Initial lookback window in minutes when no state file exists yet (default: 59).",
     )
     args = parser.parse_args()
 

@@ -2,8 +2,8 @@ name: Freshchat Hourly Slack Alert
 
 on:
   schedule:
-    # Runs every 5 minutes (checks only timestamps after last saved run)
-    - cron: "*/5 * * * *"
+    # Runs every 59 minutes (checks only timestamps after last saved run)
+    - cron: "*/59 * * * *"
   workflow_dispatch:
 
 jobs:
@@ -35,7 +35,7 @@ jobs:
           FRESHCHAT_API_KEY: ${{ secrets.FRESHCHAT_API_KEY }}
           FRESHCHAT_ACCOUNT_ID: ${{ secrets.FRESHCHAT_ACCOUNT_ID }}
           SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
-          FRESHCHAT_LOOKBACK_MINUTES: "5"
+          FRESHCHAT_LOOKBACK_MINUTES: "59"
         run: python freshchat_alert.py
 
       - name: Save updated Freshchat state
