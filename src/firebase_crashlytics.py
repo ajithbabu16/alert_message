@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Optional
+from typing import Any, Optional
 
 from google.cloud import bigquery
 from google.oauth2 import service_account
@@ -113,8 +113,8 @@ class FirebaseCrashlyticsClient:
         current_version_code: Optional[str] = None,
         sessions_table_name: Optional[str] = None,
         sessions_dataset: str = "firebase_sessions",
-    ) -> tuple[BuildStabilityMetrics, Optional[BuildStabilityMetrics]]:
-        """Return (overall_metrics, current_build_metrics) for a Crashlytics BigQuery table."""
+    ) -> tuple[BuildStabilityMetrics, Optional[BuildStabilityMetrics], Optional[BuildStabilityMetrics]]:
+        """Return (overall, current_build, previous_build) for a Crashlytics BigQuery table."""
         table_ref = f"`{self.project_id}.{dataset}.{table_name}`"
 
         overall_query = f"""
@@ -152,11 +152,11 @@ class FirebaseCrashlyticsClient:
             crash_free_users_pct=overall_cf_pct,
         )
 
-        build_filter = ""
+        build_filter = "AND MOD(SAFE_CAST(application.build_version AS INT64), 2) = 0"
         params = [bigquery.ScalarQueryParameter("lookback_days", "INT64", lookback_days)]
-        if current_version_code is not None:
-            build_filter = "AND application.build_version = @version_code"
-            params.append(bigquery.ScalarQueryParameter("version_code", "STRING", str(current_version_code)))
+        if current_version_code is not None and str(current_version_code).isdigit():
+            build_filter += " AND SAFE_CAST(application.build_version AS INT64) <= @version_code_num"
+            params.append(bigquery.ScalarQueryParameter("version_code_num", "INT64", int(current_version_code)))
 
         build_query = f"""
         SELECT
@@ -173,7 +173,7 @@ class FirebaseCrashlyticsClient:
         {build_filter}
         GROUP BY build_version
         ORDER BY SAFE_CAST(build_version AS INT64) DESC, last_seen DESC
-        LIMIT 1
+        LIMIT 2
         """
         build_rows = list(
             self.client.query(
@@ -182,33 +182,35 @@ class FirebaseCrashlyticsClient:
             ).result()
         )
         if not build_rows:
-            return overall, None
+            return overall, None, None
 
-        b = build_rows[0]
-        build_fatal_users = int(b.fatal_users)
-        build_cf_pct: Optional[float] = None
-        if sessions_table_name:
-            total_build_u = self._query_session_users(
-                sessions_table_name,
-                sessions_dataset,
-                lookback_days,
-                build_version=b.build_version,
+        def _row_to_build(b: Any, label: str) -> BuildStabilityMetrics:
+            build_fatal_users = int(b.fatal_users)
+            build_cf_pct: Optional[float] = None
+            if sessions_table_name:
+                total_build_u = self._query_session_users(
+                    sessions_table_name,
+                    sessions_dataset,
+                    lookback_days,
+                    build_version=b.build_version,
+                )
+                if total_build_u and total_build_u > 0:
+                    build_cf_pct = round(max(0.0, (1.0 - (build_fatal_users / total_build_u)) * 100.0), 2)
+            return BuildStabilityMetrics(
+                label=label,
+                version_code=b.build_version,
+                version_name=b.display_version,
+                fatal_crashes=int(b.fatal_crashes),
+                anr_events=int(b.anr_events),
+                affected_users=int(b.affected_users),
+                fatal_users=build_fatal_users,
+                anr_users=int(b.anr_users),
+                crash_free_users_pct=build_cf_pct,
             )
-            if total_build_u and total_build_u > 0:
-                build_cf_pct = round(max(0.0, (1.0 - (build_fatal_users / total_build_u)) * 100.0), 2)
 
-        current_build = BuildStabilityMetrics(
-            label="Current Build",
-            version_code=b.build_version,
-            version_name=b.display_version,
-            fatal_crashes=int(b.fatal_crashes),
-            anr_events=int(b.anr_events),
-            affected_users=int(b.affected_users),
-            fatal_users=build_fatal_users,
-            anr_users=int(b.anr_users),
-            crash_free_users_pct=build_cf_pct,
-        )
-        return overall, current_build
+        current_build = _row_to_build(build_rows[0], "Current Build")
+        previous_build = _row_to_build(build_rows[1], "Previous Build") if len(build_rows) > 1 else None
+        return overall, current_build, previous_build
 
     def fetch_game_metrics(
         self,
@@ -217,8 +219,8 @@ class FirebaseCrashlyticsClient:
         lookback_days: int = 7,
         current_version_code: Optional[str] = None,
         platform: str = "ANDROID",
-    ) -> tuple[BuildStabilityMetrics, Optional[BuildStabilityMetrics]]:
-        """Return (overall_metrics, current_build_metrics) by package_name and platform."""
+    ) -> tuple[BuildStabilityMetrics, Optional[BuildStabilityMetrics], Optional[BuildStabilityMetrics]]:
+        """Return (overall, current_build, previous_build) by package_name and platform."""
         table_name = _package_to_crashlytics_table(package_name, platform=platform)
         return self.fetch_table_metrics(
             table_name=table_name,

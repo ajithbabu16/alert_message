@@ -77,12 +77,15 @@ def test_threshold_breached_and_slack_payload():
     payload = build_slack_payload([report], crash_threshold=1.09, anr_threshold=0.47)
     assert "blocks" in payload
     header_text = payload["blocks"][0]["text"]["text"]
-    body_text = payload["blocks"][2]["text"]["text"]
-    assert "Game Stability Report" in header_text
-    assert "Jumbo Tile Blast" in body_text
-    assert "v142" in body_text
-    assert "1.20%" in body_text
-    assert "ALERT" in body_text
+    table_blocks = [b for b in payload["blocks"] if b.get("type") == "table"]
+    assert "Game Crashes & ANRs Stability Report" in header_text
+    assert "IST" in payload["blocks"][1]["elements"][0]["text"]
+    assert len(table_blocks) == 1
+    row_text = str(table_blocks[0]["rows"])
+    assert "Jumbo Tile Blast" in row_text
+    assert "v142" in row_text
+    assert "1.20%" in row_text
+    assert "ALERT" in row_text
 
 
 def test_slack_payload_chunking_for_many_games():
@@ -105,3 +108,51 @@ def test_slack_payload_chunking_for_many_games():
     assert len(payloads) == 2
     assert "(1/2)" in payloads[0]["blocks"][0]["text"]["text"]
     assert "(2/2)" in payloads[1]["blocks"][0]["text"]["text"]
+
+
+def test_current_vs_previous_build_tables():
+    report = GameStabilityReport(
+        game_name="Arrow Words: Crossword Puzzles",
+        package_name="com.quriousbit.arrow.crossword",
+        lookback_days=7,
+        platform="Android",
+        play_current_build=BuildStabilityMetrics(
+            label="Current Build",
+            version_code="22",
+            user_perceived_crash_rate_pct=0.15,
+            user_perceived_anr_rate_pct=0.58,
+            distinct_users=4500,
+        ),
+        play_previous_build=BuildStabilityMetrics(
+            label="Previous Build",
+            version_code="21",
+            user_perceived_crash_rate_pct=0.10,
+            user_perceived_anr_rate_pct=0.40,
+            distinct_users=1200,
+        ),
+        firebase_current_build=BuildStabilityMetrics(
+            label="Current Build",
+            version_code="22",
+            version_name="1.22.0",
+            fatal_crashes=312,
+            fatal_users=18,
+            anr_events=44,
+            anr_users=35,
+        ),
+        firebase_previous_build=BuildStabilityMetrics(
+            label="Previous Build",
+            version_code="21",
+            version_name="1.21.0",
+            fatal_crashes=50,
+            fatal_users=10,
+            anr_events=12,
+            anr_users=8,
+        ),
+    )
+    payload = build_slack_payload([report], crash_threshold=1.09, anr_threshold=0.47)
+    all_text = "\n".join(b.get("text", {}).get("text", "") for b in payload["blocks"])
+    table_text = str([b["rows"] for b in payload["blocks"] if b.get("type") == "table"])
+    assert "Current vs Previous Build (Play Console)" in all_text
+    assert "Current vs Previous Build (Firebase)" in all_text
+    assert "v22 > v21" in table_text
+    assert "CurCrashes Events (User)" in table_text

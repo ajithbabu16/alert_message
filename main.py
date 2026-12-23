@@ -38,6 +38,15 @@ def build_mock_reports(config: dict[str, Any], lookback_days: int) -> list[GameS
                 user_perceived_anr_rate_pct=0.22,
                 distinct_users=18420,
             ),
+            play_previous_build=BuildStabilityMetrics(
+                label="Previous Build",
+                version_code="141",
+                crash_rate_pct=0.72,
+                user_perceived_crash_rate_pct=0.50,
+                anr_rate_pct=0.28,
+                user_perceived_anr_rate_pct=0.19,
+                distinct_users=21500,
+            ),
             play_overall=BuildStabilityMetrics(
                 label="Overall",
                 crash_rate_pct=1.15,
@@ -53,6 +62,14 @@ def build_mock_reports(config: dict[str, Any], lookback_days: int) -> list[GameS
                 fatal_crashes=154,
                 anr_events=41,
                 affected_users=119,
+            ),
+            firebase_previous_build=BuildStabilityMetrics(
+                label="Previous Build",
+                version_code="141",
+                version_name="1.4.1",
+                fatal_crashes=120,
+                anr_events=33,
+                affected_users=95,
             ),
             firebase_overall=BuildStabilityMetrics(
                 label="Overall",
@@ -118,13 +135,14 @@ def collect_auto_discovered_reports(
                 platform="Android",
             )
             try:
-                overall, current = play_client.fetch_game_metrics(
+                overall, current, previous = play_client.fetch_game_metrics(
                     package_name=pkg,
                     lookback_days=lookback_days,
                     current_version_code=override.get("current_version_code"),
                 )
                 report.play_overall = overall
                 report.play_current_build = current
+                report.play_previous_build = previous
             except Exception as exc:
                 report.errors.append(f"Play Console error: {exc}")
 
@@ -171,7 +189,7 @@ def collect_auto_discovered_reports(
                     report.play_current_build.version_code if report.play_current_build else None
                 )
                 try:
-                    fb_overall, fb_current = bq_client.fetch_table_metrics(
+                    fb_overall, fb_current, fb_previous = bq_client.fetch_table_metrics(
                         table_name=table_id,
                         dataset=default_bq_dataset,
                         lookback_days=lookback_days,
@@ -180,6 +198,7 @@ def collect_auto_discovered_reports(
                     )
                     report.firebase_overall = fb_overall
                     report.firebase_current_build = fb_current
+                    report.firebase_previous_build = fb_previous
                 except Exception as exc:
                     report.errors.append(f"Firebase BigQuery error: {exc}")
 
@@ -228,13 +247,14 @@ def collect_configured_reports(
 
         if platform.lower() == "android":
             try:
-                overall, current = play_client.fetch_game_metrics(
+                overall, current, previous = play_client.fetch_game_metrics(
                     package_name=game["package_name"],
                     lookback_days=lookback_days,
                     current_version_code=version_code,
                 )
                 report.play_overall = overall
                 report.play_current_build = current
+                report.play_previous_build = previous
             except Exception as exc:
                 report.errors.append(f"Play Console error: {exc}")
 
@@ -247,7 +267,7 @@ def collect_configured_reports(
                 detected_ver = version_code or (
                     report.play_current_build.version_code if report.play_current_build else None
                 )
-                fb_overall, fb_current = bq_clients[fb_project].fetch_game_metrics(
+                fb_overall, fb_current, fb_previous = bq_clients[fb_project].fetch_game_metrics(
                     package_name=game["package_name"],
                     dataset=bq_dataset,
                     lookback_days=lookback_days,
@@ -256,6 +276,7 @@ def collect_configured_reports(
                 )
                 report.firebase_overall = fb_overall
                 report.firebase_current_build = fb_current
+                report.firebase_previous_build = fb_previous
             except Exception as exc:
                 report.errors.append(f"Firebase BigQuery error: {exc}")
 

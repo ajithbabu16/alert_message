@@ -34,6 +34,8 @@ class GameStabilityReport:
     platform: str = "Android"
     play_overall: Optional[BuildStabilityMetrics] = None
     play_current_build: Optional[BuildStabilityMetrics] = None
+    play_previous_build: Optional[BuildStabilityMetrics] = None
     firebase_overall: Optional[BuildStabilityMetrics] = None
     firebase_current_build: Optional[BuildStabilityMetrics] = None
+    firebase_previous_build: Optional[BuildStabilityMetrics] = None
     errors: list[str] = field(default_factory=list)

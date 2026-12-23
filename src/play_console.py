@@ -147,8 +147,8 @@ class PlayConsoleClient:
         package_name: str,
         lookback_days: int = 7,
         current_version_code: Optional[str] = None,
-    ) -> tuple[BuildStabilityMetrics, Optional[BuildStabilityMetrics]]:
-        """Return (overall_metrics, current_build_metrics) from Google Play Console."""
+    ) -> tuple[BuildStabilityMetrics, Optional[BuildStabilityMetrics], Optional[BuildStabilityMetrics]]:
+        """Return (overall_metrics, current_build_metrics, previous_build_metrics) from Play Console."""
         crash_overall_rows = self._query_metric_set(
             "crashrate",
             package_name,
@@ -176,7 +176,7 @@ class PlayConsoleClient:
             distinct_users=max(crash_users, anr_users),
         )
 
-        # Query per-versionCode breakdown to get the current build.
+        # Query per-versionCode breakdown to get current and previous builds.
         crash_ver_rows = self._query_metric_set(
             "crashrate",
             package_name,
@@ -192,34 +192,48 @@ class PlayConsoleClient:
             dimensions=["versionCode"],
         )
 
-        target_version = str(current_version_code) if current_version_code is not None else None
-        if target_version is None:
-            versions = set()
-            for r in crash_ver_rows + anr_ver_rows:
-                v = _extract_dimension(r, "versionCode")
-                if v is not None:
-                    versions.add(v)
-            if versions:
-                target_version = max(versions, key=lambda x: int(x) if x.isdigit() else -1)
-
-        if target_version is None:
-            return overall, None
-
-        c_rows = [r for r in crash_ver_rows if _extract_dimension(r, "versionCode") == target_version]
-        a_rows = [r for r in anr_ver_rows if _extract_dimension(r, "versionCode") == target_version]
-
-        c_pct, c_users = _weighted_rate_pct(c_rows, "crashRate")
-        up_c_pct, _ = _weighted_rate_pct(c_rows, "userPerceivedCrashRate")
-        a_pct, a_users = _weighted_rate_pct(a_rows, "anrRate")
-        up_a_pct, _ = _weighted_rate_pct(a_rows, "userPerceivedAnrRate")
-
-        current_build = BuildStabilityMetrics(
-            label="Current Build",
-            version_code=target_version,
-            crash_rate_pct=c_pct,
-            user_perceived_crash_rate_pct=up_c_pct,
-            anr_rate_pct=a_pct,
-            user_perceived_anr_rate_pct=up_a_pct,
-            distinct_users=max(c_users, a_users),
+        versions = sorted(
+            {
+                v
+                for r in crash_ver_rows + anr_ver_rows
+                if (v := _extract_dimension(r, "versionCode")) is not None
+                and (not v.isdigit() or int(v) % 2 == 0)
+            },
+            key=lambda x: int(x) if x.isdigit() else -1,
+            reverse=True,
         )
-        return overall, current_build
+
+        target_version = str(current_version_code) if current_version_code is not None else (versions[0] if versions else None)
+        if target_version is None:
+            return overall, None, None
+
+        def _metrics_for(version: str, label: str) -> BuildStabilityMetrics:
+            c_rows = [r for r in crash_ver_rows if _extract_dimension(r, "versionCode") == version]
+            a_rows = [r for r in anr_ver_rows if _extract_dimension(r, "versionCode") == version]
+            c_pct, c_users = _weighted_rate_pct(c_rows, "crashRate")
+            up_c_pct, _ = _weighted_rate_pct(c_rows, "userPerceivedCrashRate")
+            a_pct, a_users = _weighted_rate_pct(a_rows, "anrRate")
+            up_a_pct, _ = _weighted_rate_pct(a_rows, "userPerceivedAnrRate")
+            return BuildStabilityMetrics(
+                label=label,
+                version_code=version,
+                crash_rate_pct=c_pct,
+                user_perceived_crash_rate_pct=up_c_pct,
+                anr_rate_pct=a_pct,
+                user_perceived_anr_rate_pct=up_a_pct,
+                distinct_users=max(c_users, a_users),
+            )
+
+        current_build = _metrics_for(target_version, "Current Build")
+
+        previous_version: Optional[str] = None
+        if target_version.isdigit():
+            target_num = int(target_version)
+            candidates = [v for v in versions if v.isdigit() and int(v) < target_num]
+            previous_version = candidates[0] if candidates else None
+        else:
+            candidates = [v for v in versions if v != target_version]
+            previous_version = candidates[0] if candidates else None
+
+        previous_build = _metrics_for(previous_version, "Previous Build") if previous_version else None
+        return overall, current_build, previous_build
